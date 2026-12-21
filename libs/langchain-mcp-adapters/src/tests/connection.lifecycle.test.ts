@@ -552,6 +552,36 @@ test("resource discovery failure is not an empty catalog", async () => {
   }
 });
 
+test.each([
+  ["listResources", { resources: [] }],
+  ["listResourceTemplates", { resourceTemplates: [] }],
+] as const)("%s queries servers concurrently", async (method, response) => {
+  mockConnect();
+  vi.spyOn(SDKClient.prototype, "listTools").mockResolvedValue({ tools: [] });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Only the first server is held, so the second one answers before it.
+  const list = vi
+    .spyOn(SDKClient.prototype, method)
+    .mockImplementationOnce(() => held.then(() => response) as never)
+    .mockResolvedValue(response as never);
+  const adapter = new MCPAdapter({
+    servers: { first: connection, second: connection },
+  });
+  const listing = adapter[method]();
+
+  try {
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    release();
+    expect(Object.keys(await listing)).toEqual(["first", "second"]);
+  } finally {
+    release();
+    await adapter.close();
+  }
+});
+
 test("a server without resource templates contributes an empty list", async () => {
   mockConnect();
   vi.spyOn(SDKClient.prototype, "listTools").mockResolvedValue({ tools: [] });
